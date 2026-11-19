@@ -79,12 +79,12 @@ function App() {
     setView('login');
   };
 
-  const handleDeleteAccount = () => {
+  const handleDeleteAccount = async () => {
     if (currentUser) {
       if (userGroup) {
         groupsAPI.leaveGroup(currentUser.username);
       }
-      authAPI.deleteAccount(currentUser.username);
+      await authAPI.deleteAccount(currentUser.username);
       setCurrentUser(null);
       setUserGroup(null);
       setIsAuthenticated(false);

@@ -7,7 +7,7 @@ function RegisterPage({ onRegister, onNavigateToLogin }) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -24,7 +24,7 @@ function RegisterPage({ onRegister, onNavigateToLogin }) {
       return;
     }
 
-    const result = authAPI.register(username, password);
+    const result = await authAPI.register(username, password);
     if (result.success) {
       onRegister(username, password);
     } else {

@@ -1,55 +1,53 @@
-const USERS_KEY = 'paripotes_users';
 const CURRENT_USER_KEY = 'paripotes_current_user';
 
+async function request(url, options = {}) {
+  const response = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = response.status === 204 ? null : await response.json();
+  if (!response.ok) throw new Error(data?.error || 'Une erreur est survenue');
+  return data;
+}
+
+function getLegacyUser(username, password) {
+  try {
+    const users = JSON.parse(localStorage.getItem('paripotes_users') || '[]');
+    return users.find(user => user.username.toLowerCase() === username.trim().toLowerCase() && user.password === password);
+  } catch {
+    return null;
+  }
+}
+
 export const authAPI = {
-  getUsers() {
-    const users = localStorage.getItem(USERS_KEY);
-    return users ? JSON.parse(users) : [];
-  },
-
-  saveUsers(users) {
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  },
-
-  userExists(username) {
-    const users = this.getUsers();
-    return users.some(user => user.username.toLowerCase() === username.toLowerCase());
-  },
-
-  register(username, password) {
-    if (this.userExists(username)) {
-      return { success: false, error: 'Ce pseudo est déjà pris' };
+  async register(username, password) {
+    try {
+      const result = await request('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, password }) });
+      this.setCurrentUser(result.user);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error.message };
     }
-
-    const users = this.getUsers();
-    const newUser = {
-      id: Date.now(),
-      username,
-      password,
-      createdAt: new Date().toISOString(),
-    };
-
-    users.push(newUser);
-    this.saveUsers(users);
-
-    this.setCurrentUser(newUser);
-
-    return { success: true };
   },
 
-  login(username, password) {
-    const users = this.getUsers();
-    const user = users.find(
-      u => u.username.toLowerCase() === username.toLowerCase() && u.password === password
-    );
-
-    if (!user) {
-      return { success: false, error: 'Pseudo ou mot de passe incorrect' };
+  async login(username, password) {
+    try {
+      const result = await request('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+      this.setCurrentUser(result.user);
+      return { success: true };
+    } catch (error) {
+      const legacyUser = getLegacyUser(username, password);
+      if (legacyUser) {
+        try {
+          const migrated = await request('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: legacyUser.username, password }) });
+          this.setCurrentUser(migrated.user);
+          return { success: true };
+        } catch (migrationError) {
+          return { success: false, error: migrationError.message };
+        }
+      }
+      return { success: false, error: error.message };
     }
-
-    this.setCurrentUser(user);
-
-    return { success: true };
   },
 
   logout() {
@@ -65,12 +63,8 @@ export const authAPI = {
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
   },
 
-  deleteAccount(username) {
-    const users = this.getUsers();
-    const filteredUsers = users.filter(
-      u => u.username.toLowerCase() !== username.toLowerCase()
-    );
-    this.saveUsers(filteredUsers);
+  async deleteAccount(username) {
+    await request(`/api/auth/account/${encodeURIComponent(username)}`, { method: 'DELETE' });
     this.logout();
   },
 };

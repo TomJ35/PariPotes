@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
+const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -17,6 +18,12 @@ const db = new Database(databaseFile);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS groups (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -57,6 +64,10 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 `);
+
+function hashPassword(password) {
+  return crypto.createHash('sha256').update(password).digest('hex');
+}
 if (!db.prepare('PRAGMA table_info(memberships)').all().some(column => column.name === 'active')) {
   db.exec('ALTER TABLE memberships ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
 }
@@ -104,6 +115,37 @@ app.use(express.static(path.join(__dirname, '../dist')));
 // API route
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+app.post('/api/auth/register', (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  if (!username || !password) return res.status(400).json({ error: 'Veuillez remplir tous les champs' });
+  if (password.length < 6) return res.status(400).json({ error: 'Le mot de passe doit contenir au moins 6 caractères' });
+  try {
+    const user = { id: Date.now(), username, createdAt: new Date().toISOString() };
+    db.prepare('INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)').run(user.id, user.username, hashPassword(password), user.createdAt);
+    res.status(201).json({ success: true, user });
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'Ce pseudo est déjà pris' });
+    console.error('Registration failed:', error);
+    res.status(500).json({ error: 'Impossible de créer le compte' });
+  }
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  const user = db.prepare('SELECT id, username, created_at AS createdAt, password_hash AS passwordHash FROM users WHERE username = ?').get(username);
+  if (!user || user.passwordHash !== hashPassword(password)) return res.status(401).json({ error: 'Pseudo ou mot de passe incorrect' });
+  delete user.passwordHash;
+  res.json({ success: true, user });
+});
+
+app.delete('/api/auth/account/:username', (req, res) => {
+  const result = db.prepare('DELETE FROM users WHERE username = ?').run(req.params.username);
+  if (!result.changes) return res.status(404).json({ error: 'Compte introuvable' });
+  res.status(204).end();
 });
 
 app.get('/api/groups/user/:username', (req, res) => {
